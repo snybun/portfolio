@@ -219,59 +219,154 @@ export const getTrainedResponse = (userInput) => {
   return "i can answer questions about mark's tech stack, featured projects (fixmycampus, tipido, synth gesture, pincraft, subby), work experience, education at phinma, or availability. feel free to ask."
 }
 
+const REQUEST_TIMEOUT_MS = 6500
+
+const GEMINI_MODELS = [
+  { id: 'gemini-2.5-flash-lite', thinkingConfig: { thinkingBudget: 0 } },
+  { id: 'gemini-flash-lite-latest' },
+  { id: 'gemini-2.5-flash', thinkingConfig: { thinkingBudget: 0 } },
+  { id: 'gemini-flash-latest' },
+]
+
+let preferredGeminiModelId = null
+
+function getOrderedGeminiModels() {
+  if (!preferredGeminiModelId) return GEMINI_MODELS
+  const preferred = GEMINI_MODELS.find((m) => m.id === preferredGeminiModelId)
+  if (!preferred) return GEMINI_MODELS
+  return [preferred, ...GEMINI_MODELS.filter((m) => m.id !== preferredGeminiModelId)]
+}
+
+function createRequestSignal(timeoutMs, externalSignal) {
+  const controller = new AbortController()
+  const timerId = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs)
+
+  const onExternalAbort = () => controller.abort(externalSignal.reason)
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason)
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timerId)
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort)
+      }
+    },
+  }
+}
+
+function getRecentHistory(userText, messagesHistory = []) {
+  const valid = messagesHistory.filter((m) => m && typeof m.text === 'string' && m.text.trim())
+  const normalizedUser = userText.trim().toLowerCase()
+  const withoutCurrent =
+    valid.length > 0 &&
+    valid[valid.length - 1].sender === 'user' &&
+    valid[valid.length - 1].text.trim().toLowerCase() === normalizedUser
+      ? valid.slice(0, -1)
+      : valid
+
+  const recent = withoutCurrent.slice(-4)
+  const firstUserIdx = recent.findIndex((m) => m.sender === 'user')
+  return firstUserIdx >= 0 ? recent.slice(firstUserIdx) : []
+}
+
+function buildGeminiContents(userText, messagesHistory = []) {
+  const recent = getRecentHistory(userText, messagesHistory)
+  const contents = []
+
+  for (const msg of recent) {
+    const role = msg.sender === 'user' ? 'user' : 'model'
+    if (contents.length > 0 && contents[contents.length - 1].role === role) {
+      continue
+    }
+    contents.push({ role, parts: [{ text: msg.text }] })
+  }
+
+  if (contents.length > 0 && contents[contents.length - 1].role === 'user') {
+    contents[contents.length - 1] = { role: 'user', parts: [{ text: userText }] }
+  } else {
+    contents.push({ role: 'user', parts: [{ text: userText }] })
+  }
+
+  return contents
+}
+
 // Main API Dispatcher
-export async function fetchAIResponse(userText, messagesHistory = []) {
+export async function fetchAIResponse(userText, messagesHistory = [], options = {}) {
+  const { signal: externalSignal } = options
   const geminiApiKey = import.meta.env.VITE_GEMINI_API_KEY
   const openRouterApiKey = import.meta.env.VITE_OPENROUTER_API_KEY
 
   // 1. If Google Gemini API key is configured
   if (geminiApiKey) {
-    const geminiModels = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-2.5-flash']
-    for (const model of geminiModels) {
+    const contents = buildGeminiContents(userText, messagesHistory)
+    const models = getOrderedGeminiModels()
+
+    for (const model of models) {
+      if (externalSignal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError')
+      }
+
+      const { signal, cleanup } = createRequestSignal(REQUEST_TIMEOUT_MS, externalSignal)
       try {
+        const generationConfig = {
+          temperature: 0.4,
+          maxOutputTokens: 160,
+          ...(model.thinkingConfig ? { thinkingConfig: model.thinkingConfig } : {}),
+        }
+
         const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${model.id}:generateContent?key=${geminiApiKey}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal,
             body: JSON.stringify({
-              contents: [
-                {
-                  role: 'user',
-                  parts: [
-                    {
-                      text: `${SYSTEM_TRAINING_PROMPT}\n\nUser question: ${userText}`,
-                    },
-                  ],
-                },
-              ],
-              generationConfig: {
-                temperature: 0.6,
-                maxOutputTokens: 250,
+              systemInstruction: {
+                parts: [{ text: SYSTEM_TRAINING_PROMPT }],
               },
+              contents,
+              generationConfig,
             }),
           }
         )
 
         if (response.ok) {
           const data = await response.json()
-          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text
-          if (text) {
+          const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('')
+          if (text && text.trim()) {
+            preferredGeminiModelId = model.id
             return text.trim().toLowerCase()
           }
         }
       } catch (err) {
-        console.warn(`Gemini API call with ${model} failed:`, err)
+        if (externalSignal?.aborted) {
+          throw err
+        }
+        console.warn(`Gemini API call with ${model.id} failed:`, err)
+      } finally {
+        cleanup()
       }
     }
   }
 
   // 2. If OpenRouter Free API key is configured
   if (openRouterApiKey) {
+    if (externalSignal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
+
+    const { signal, cleanup } = createRequestSignal(REQUEST_TIMEOUT_MS, externalSignal)
     try {
       const formattedMessages = [
         { role: 'system', content: SYSTEM_TRAINING_PROMPT },
-        ...messagesHistory.slice(-4).map((m) => ({
+        ...getRecentHistory(userText, messagesHistory).map((m) => ({
           role: m.sender === 'user' ? 'user' : 'assistant',
           content: m.text,
         })),
@@ -284,23 +379,29 @@ export async function fetchAIResponse(userText, messagesHistory = []) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${openRouterApiKey}`,
         },
+        signal,
         body: JSON.stringify({
           model: 'google/gemini-2.0-flash-lite-preview-02-05:free',
           messages: formattedMessages,
-          temperature: 0.6,
-          max_tokens: 200,
+          temperature: 0.4,
+          max_tokens: 160,
         }),
       })
 
       if (response.ok) {
         const data = await response.json()
         const text = data?.choices?.[0]?.message?.content
-        if (text) {
+        if (text && text.trim()) {
           return text.trim().toLowerCase()
         }
       }
     } catch (err) {
+      if (externalSignal?.aborted) {
+        throw err
+      }
       console.warn('OpenRouter API call failed, falling back to trained engine:', err)
+    } finally {
+      cleanup()
     }
   }
 
