@@ -23,4 +23,17 @@ export const projects = [
       { label: 'GitHub Repo', href: 'https://github.com/snybun/tipido', external: true },
     ],
   },
+  {
+    number: '03',
+    name: 'Synth Gesture',
+    year: '2026',
+    tag: 'Creative Web App',
+    tech: ['JavaScript', 'Web Audio API', 'MediaPipe', 'Python'],
+    description:
+      'Habi is a fullscreen camera-first two-hand gesture chord synthesizer built with the Web Audio API and MediaPipe Hand Landmarker, with optional Python OpenCV WebSocket hand tracking.',
+    links: [
+      { label: 'GitHub Repo', href: 'https://github.com/snybun/synth-gesture', external: true },
+      { label: 'Live Demo', href: 'https://synth-gesture.vercel.app', external: true },
+    ],
+  },
 ]
