@@ -219,59 +219,276 @@ export const getTrainedResponse = (userInput) => {
   return "i can answer questions about mark's tech stack, featured projects (fixmycampus, tipido, synth gesture, pincraft, subby), work experience, education at phinma, or availability. feel free to ask."
 }
 
+const REQUEST_TIMEOUT_MS = 6500
+const MAX_CACHE_ENTRIES = 50
+const CONTEXTUAL_FOLLOWUP_PATTERN = /\b(it|that|this|them|those|more|else|why|continue|explain)\b/i
+
+const responseCache = new Map()
+
+function normalizeCacheKey(text) {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+function canUseCache(userText, recentHistory) {
+  if (recentHistory.length === 0) return true
+  return !CONTEXTUAL_FOLLOWUP_PATTERN.test(userText)
+}
+
+function getCachedResponse(key) {
+  if (!responseCache.has(key)) return null
+  const value = responseCache.get(key)
+  responseCache.delete(key)
+  responseCache.set(key, value)
+  return value
+}
+
+function setCachedResponse(key, value) {
+  if (!key || !value) return
+  if (responseCache.has(key)) {
+    responseCache.delete(key)
+  } else if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value
+    responseCache.delete(oldestKey)
+  }
+  responseCache.set(key, value)
+}
+
+const GEMINI_MODELS = [
+  { id: 'gemini-2.5-flash-lite', thinkingConfig: { thinkingBudget: 0 } },
+  { id: 'gemini-flash-lite-latest' },
+  { id: 'gemini-2.5-flash', thinkingConfig: { thinkingBudget: 0 } },
+  { id: 'gemini-flash-latest' },
+]
+
+let preferredGeminiModelId = null
+
+function getOrderedGeminiModels() {
+  if (!preferredGeminiModelId) return GEMINI_MODELS
+  const preferred = GEMINI_MODELS.find((m) => m.id === preferredGeminiModelId)
+  if (!preferred) return GEMINI_MODELS
+  return [preferred, ...GEMINI_MODELS.filter((m) => m.id !== preferredGeminiModelId)]
+}
+
+function createRequestSignal(timeoutMs, externalSignal) {
+  const controller = new AbortController()
+  let timerId = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs)
+
+  const resetTimeout = () => {
+    clearTimeout(timerId)
+    timerId = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs)
+  }
+
+  const onExternalAbort = () => controller.abort(externalSignal.reason)
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason)
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    resetTimeout,
+    cleanup: () => {
+      clearTimeout(timerId)
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort)
+      }
+    },
+  }
+}
+
+function extractGeminiText(data) {
+  const parts = data?.candidates?.[0]?.content?.parts
+  if (!Array.isArray(parts)) return ''
+  return parts
+    .filter((part) => !part.thought && typeof part.text === 'string')
+    .map((part) => part.text)
+    .join('')
+}
+
+async function readSSEStream(response, extractDelta, onChunk, resetTimeout) {
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let fullText = ''
+
+  const processLine = (rawLine) => {
+    const line = rawLine.trim()
+    if (!line.startsWith('data:')) return
+    const payload = line.slice(5).trim()
+    if (!payload || payload === '[DONE]') return
+
+    try {
+      const parsed = JSON.parse(payload)
+      const delta = extractDelta(parsed)
+      if (delta) {
+        fullText += delta
+        onChunk?.(fullText.trimStart().toLowerCase())
+      }
+    } catch {
+      // Ignore keep-alive or partial SSE frames
+    }
+  }
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+
+      resetTimeout?.()
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+
+      for (const line of lines) {
+        processLine(line)
+      }
+    }
+
+    const trailing = buffer + decoder.decode()
+    if (trailing) {
+      for (const line of trailing.split(/\r?\n/)) {
+        processLine(line)
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  return fullText.trim().toLowerCase()
+}
+
+function getRecentHistory(userText, messagesHistory = []) {
+  const valid = messagesHistory.filter((m) => m && typeof m.text === 'string' && m.text.trim())
+  const normalizedUser = userText.trim().toLowerCase()
+  const withoutCurrent =
+    valid.length > 0 &&
+    valid[valid.length - 1].sender === 'user' &&
+    valid[valid.length - 1].text.trim().toLowerCase() === normalizedUser
+      ? valid.slice(0, -1)
+      : valid
+
+  const recent = withoutCurrent.slice(-4)
+  const firstUserIdx = recent.findIndex((m) => m.sender === 'user')
+  return firstUserIdx >= 0 ? recent.slice(firstUserIdx) : []
+}
+
+function buildGeminiContents(userText, messagesHistory = []) {
+  const recent = getRecentHistory(userText, messagesHistory)
+  const contents = []
+
+  for (const msg of recent) {
+    const role = msg.sender === 'user' ? 'user' : 'model'
+    if (contents.length > 0 && contents[contents.length - 1].role === role) {
+      continue
+    }
+    contents.push({ role, parts: [{ text: msg.text }] })
+  }
+
+  if (contents.length > 0 && contents[contents.length - 1].role === 'user') {
+    contents[contents.length - 1] = { role: 'user', parts: [{ text: userText }] }
+  } else {
+    contents.push({ role: 'user', parts: [{ text: userText }] })
+  }
+
+  return contents
+}
+
 // Main API Dispatcher
-export async function fetchAIResponse(userText, messagesHistory = []) {
+export async function fetchAIResponse(userText, messagesHistory = [], options = {}) {
+  const { signal: externalSignal, onChunk } = options
   const geminiApiKey = import.meta.env.VITE_GEMINI_API_KEY
   const openRouterApiKey = import.meta.env.VITE_OPENROUTER_API_KEY
+  const recentHistory = getRecentHistory(userText, messagesHistory)
+  const cacheKey = normalizeCacheKey(userText)
+  const cacheable = canUseCache(userText, recentHistory)
+
+  if (cacheable) {
+    const cached = getCachedResponse(cacheKey)
+    if (cached) {
+      onChunk?.(cached)
+      return cached
+    }
+  }
 
   // 1. If Google Gemini API key is configured
   if (geminiApiKey) {
-    const geminiModels = ['gemini-flash-latest', 'gemini-3.6-flash', 'gemini-2.5-flash']
-    for (const model of geminiModels) {
+    const contents = buildGeminiContents(userText, messagesHistory)
+    const models = getOrderedGeminiModels()
+    const shouldStream = typeof onChunk === 'function'
+
+    for (const model of models) {
+      if (externalSignal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError')
+      }
+
+      const { signal, resetTimeout, cleanup } = createRequestSignal(REQUEST_TIMEOUT_MS, externalSignal)
       try {
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: 'user',
-                  parts: [
-                    {
-                      text: `${SYSTEM_TRAINING_PROMPT}\n\nUser question: ${userText}`,
-                    },
-                  ],
-                },
-              ],
-              generationConfig: {
-                temperature: 0.6,
-                maxOutputTokens: 250,
-              },
-            }),
-          }
-        )
+        const generationConfig = {
+          temperature: 0.4,
+          maxOutputTokens: 160,
+          ...(model.thinkingConfig ? { thinkingConfig: model.thinkingConfig } : {}),
+        }
+
+        const endpoint = shouldStream
+          ? `https://generativelanguage.googleapis.com/v1beta/models/${model.id}:streamGenerateContent?alt=sse&key=${geminiApiKey}`
+          : `https://generativelanguage.googleapis.com/v1beta/models/${model.id}:generateContent?key=${geminiApiKey}`
+
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: SYSTEM_TRAINING_PROMPT }],
+            },
+            contents,
+            generationConfig,
+          }),
+        })
 
         if (response.ok) {
-          const data = await response.json()
-          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text
-          if (text) {
-            return text.trim().toLowerCase()
+          let normalized = ''
+
+          if (shouldStream && response.body) {
+            normalized = await readSSEStream(response, extractGeminiText, onChunk, resetTimeout)
+          } else {
+            const data = await response.json()
+            normalized = extractGeminiText(data).trim().toLowerCase()
+            if (normalized) onChunk?.(normalized)
+          }
+
+          if (normalized) {
+            preferredGeminiModelId = model.id
+            if (cacheable) setCachedResponse(cacheKey, normalized)
+            return normalized
           }
         }
       } catch (err) {
-        console.warn(`Gemini API call with ${model} failed:`, err)
+        if (externalSignal?.aborted) {
+          throw err
+        }
+        console.warn(`Gemini API call with ${model.id} failed:`, err)
+      } finally {
+        cleanup()
       }
     }
   }
 
   // 2. If OpenRouter Free API key is configured
   if (openRouterApiKey) {
+    if (externalSignal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
+
+    const { signal, resetTimeout, cleanup } = createRequestSignal(REQUEST_TIMEOUT_MS, externalSignal)
+    const shouldStream = typeof onChunk === 'function'
     try {
       const formattedMessages = [
         { role: 'system', content: SYSTEM_TRAINING_PROMPT },
-        ...messagesHistory.slice(-4).map((m) => ({
+        ...recentHistory.map((m) => ({
           role: m.sender === 'user' ? 'user' : 'assistant',
           content: m.text,
         })),
@@ -284,27 +501,50 @@ export async function fetchAIResponse(userText, messagesHistory = []) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${openRouterApiKey}`,
         },
+        signal,
         body: JSON.stringify({
           model: 'google/gemini-2.0-flash-lite-preview-02-05:free',
           messages: formattedMessages,
-          temperature: 0.6,
-          max_tokens: 200,
+          temperature: 0.4,
+          max_tokens: 160,
+          stream: shouldStream,
         }),
       })
 
       if (response.ok) {
-        const data = await response.json()
-        const text = data?.choices?.[0]?.message?.content
-        if (text) {
-          return text.trim().toLowerCase()
+        let normalized = ''
+
+        if (shouldStream && response.body) {
+          normalized = await readSSEStream(
+            response,
+            (data) => data?.choices?.[0]?.delta?.content || '',
+            onChunk,
+            resetTimeout
+          )
+        } else {
+          const data = await response.json()
+          const text = data?.choices?.[0]?.message?.content
+          normalized = text ? text.trim().toLowerCase() : ''
+          if (normalized) onChunk?.(normalized)
+        }
+
+        if (normalized) {
+          if (cacheable) setCachedResponse(cacheKey, normalized)
+          return normalized
         }
       }
     } catch (err) {
+      if (externalSignal?.aborted) {
+        throw err
+      }
       console.warn('OpenRouter API call failed, falling back to trained engine:', err)
+    } finally {
+      cleanup()
     }
   }
 
   // 3. Robust Trained Knowledge Engine (100% Free, zero latency, offline capable)
-  const trainedAnswer = getTrainedResponse(userText)
-  return trainedAnswer.toLowerCase()
+  const trainedAnswer = getTrainedResponse(userText).toLowerCase()
+  onChunk?.(trainedAnswer)
+  return trainedAnswer
 }
