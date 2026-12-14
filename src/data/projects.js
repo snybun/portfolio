@@ -36,4 +36,28 @@ export const projects = [
       { label: 'Live Demo', href: 'https://synth-gesture.vercel.app', external: true },
     ],
   },
+  {
+    number: '04',
+    name: 'PinCraft',
+    year: '2025',
+    tag: 'Java Desktop System',
+    tech: ['Java', 'Java Swing', 'SQLite', 'SMTP Mail API'],
+    description:
+      'PinCraft is a Java Swing desktop application for designing custom button pins, saving projects per user account, arranging them on printable paper layouts, and exporting them as PDF files.',
+    links: [
+      { label: 'GitHub Repo', href: 'https://github.com/snybun/pincraft-sys', external: true },
+    ],
+  },
+  {
+    number: '05',
+    name: 'Subby',
+    year: '2026',
+    tag: 'React Native App',
+    tech: ['React Native', 'Expo', 'TypeScript', 'Expo Router'],
+    description:
+      'An offline-first mobile subscription tracker built with React Native and Expo for tracking recurring subscriptions, managing currency preferences, and organizing renewals with validated local storage.',
+    links: [
+      { label: 'GitHub Repo', href: 'https://github.com/snybun/subby', external: true },
+    ],
+  },
 ]
