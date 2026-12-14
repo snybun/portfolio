@@ -196,7 +196,6 @@ function StackedCard({ project, index, total, progress, activeIndex }) {
       <div className="work__card-header">
         <div className="work__card-badges">
           <span className="work__card-number">{project.number}</span>
-          <span className="work__card-tag">{project.tag}</span>
         </div>
         <span className="work__card-year">{project.year}</span>
       </div>

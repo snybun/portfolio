@@ -223,15 +223,6 @@
   letter-spacing: 0.1em;
 }
 
-.work__card-tag {
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-regular);
-  color: var(--color-text-secondary);
-  padding: 4px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-}
-
 .work__card-year {
   font-family: var(--ff-mono, monospace);
   font-size: var(--fs-xs);
