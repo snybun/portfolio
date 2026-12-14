@@ -1,6 +1,119 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { motion, useScroll, useTransform, useMotionValueEvent, useSpring, useMotionValue } from 'framer-motion'
 import './Work.css'
+
+const FINAL_HOLD_RATIO = 0.15
+const HOLD_FRACTION = 1 / 3
+
+const DEPTH_STYLES = [
+  { y: '0px', scale: 1, opacity: 1, watermarkY: '0px' },
+  { y: '20px', scale: 0.94, opacity: 0.65, watermarkY: '-40px' },
+  { y: '40px', scale: 0.88, opacity: 0.35, watermarkY: '-80px' },
+  { y: '56px', scale: 0.82, opacity: 0.14, watermarkY: '-100px' },
+  { y: '68px', scale: 0.78, opacity: 0, watermarkY: '-120px' },
+]
+
+function getStateForDepth(depth, index) {
+  if (depth < 0) {
+    const direction = index % 2 === 0 ? -1 : 1
+    return {
+      x: `${direction * 120}%`,
+      y: '0px',
+      rotateZ: `${direction * 12}deg`,
+      opacity: 0,
+      scale: 1,
+      watermarkY: depth <= -2 ? '120px' : '80px',
+    }
+  }
+
+  const style = DEPTH_STYLES[Math.min(depth, DEPTH_STYLES.length - 1)]
+  return {
+    x: '0%',
+    y: style.y,
+    rotateZ: '0deg',
+    opacity: style.opacity,
+    scale: style.scale,
+    watermarkY: style.watermarkY,
+  }
+}
+
+function buildCardKeyframes(index, total) {
+  if (total <= 1) {
+    const active = getStateForDepth(0, index)
+    return {
+      progressInput: [0, 1],
+      xRange: [active.x, active.x],
+      yRange: [active.y, active.y],
+      rotateRange: [active.rotateZ, active.rotateZ],
+      opacityRange: [active.opacity, active.opacity],
+      scaleRange: [active.scale, active.scale],
+      watermarkYRange: [active.watermarkY, active.watermarkY],
+    }
+  }
+
+  const transitions = total - 1
+  const step = (1 - FINAL_HOLD_RATIO) / transitions
+  const progressInput = []
+  const xRange = []
+  const yRange = []
+  const rotateRange = []
+  const opacityRange = []
+  const scaleRange = []
+  const watermarkYRange = []
+
+  const pushPoint = (t, state) => {
+    progressInput.push(t)
+    xRange.push(state.x)
+    yRange.push(state.y)
+    rotateRange.push(state.rotateZ)
+    opacityRange.push(state.opacity)
+    scaleRange.push(state.scale)
+    watermarkYRange.push(state.watermarkY)
+  }
+
+  pushPoint(0, getStateForDepth(index, index))
+
+  for (let k = 0; k < transitions; k += 1) {
+    const holdEnd = k * step + step * HOLD_FRACTION
+    const moveEnd = (k + 1) * step
+
+    pushPoint(holdEnd, getStateForDepth(index - k, index))
+    pushPoint(moveEnd, getStateForDepth(index - k - 1, index))
+  }
+
+  const finalDepth = index - transitions
+  const endState = getStateForDepth(finalDepth, index)
+  pushPoint(1, finalDepth < 0 ? { ...endState, watermarkY: '120px' } : endState)
+
+  return {
+    progressInput,
+    xRange,
+    yRange,
+    rotateRange,
+    opacityRange,
+    scaleRange,
+    watermarkYRange,
+  }
+}
+
+function getActiveCardIndex(latest, total) {
+  if (total <= 1) return 0
+  const transitions = total - 1
+  const step = (1 - FINAL_HOLD_RATIO) / transitions
+  let active = 0
+
+  for (let k = 0; k < transitions; k += 1) {
+    if (latest >= k * step + step * 0.88) {
+      active = k + 1
+    }
+  }
+
+  return active
+}
+
+function formatProjectCount(value) {
+  return String(value).padStart(2, '0')
+}
 
 const projects = [
   {
@@ -48,33 +161,15 @@ function StackedCard({ project, index, total, progress, activeIndex }) {
   const cardRotateX = useSpring(useTransform(mouseY, [-0.5, 0.5], [8, -8]), { stiffness: 200, damping: 20 })
   const cardRotateY = useSpring(useTransform(mouseX, [-0.5, 0.5], [-8, 8]), { stiffness: 200, damping: 20 })
 
-  let xRange, yRange, rotateRange, opacityRange, scaleRange, progressInput, watermarkYRange
-
-  if (index === 0) {
-    progressInput = [0.0, 0.12, 0.36, 1.0]
-    xRange = ['0%', '0%', '-120%', '-120%']
-    yRange = ['0px', '0px', '0px', '0px']
-    rotateRange = ['0deg', '0deg', '-12deg', '-12deg']
-    opacityRange = [1, 1, 0, 0]
-    scaleRange = [1, 1, 1, 1]
-    watermarkYRange = ['0px', '0px', '80px', '120px']
-  } else if (index === 1) {
-    progressInput = [0.0, 0.12, 0.36, 0.48, 0.72, 1.0]
-    xRange = ['0%', '0%', '0%', '0%', '120%', '120%']
-    yRange = ['20px', '20px', '0px', '0px', '0px', '0px']
-    rotateRange = ['0deg', '0deg', '0deg', '0deg', '12deg', '12deg']
-    opacityRange = [0.65, 0.65, 1, 1, 0, 0]
-    scaleRange = [0.94, 0.94, 1, 1, 1, 1]
-    watermarkYRange = ['-40px', '-40px', '0px', '0px', '80px', '120px']
-  } else {
-    progressInput = [0.0, 0.12, 0.36, 0.48, 0.72, 1.0]
-    xRange = ['0%', '0%', '0%', '0%', '0%', '0%']
-    yRange = ['40px', '40px', '20px', '20px', '0px', '0px']
-    rotateRange = ['0deg', '0deg', '0deg', '0deg', '0deg', '0deg']
-    opacityRange = [0.35, 0.35, 0.65, 0.65, 1, 1]
-    scaleRange = [0.88, 0.88, 0.94, 0.94, 1, 1]
-    watermarkYRange = ['-80px', '-80px', '-40px', '-40px', '0px', '0px']
-  }
+  const {
+    progressInput,
+    xRange,
+    yRange,
+    rotateRange,
+    opacityRange,
+    scaleRange,
+    watermarkYRange,
+  } = useMemo(() => buildCardKeyframes(index, total), [index, total])
 
   const x = useTransform(progress, progressInput, xRange)
   const y = useTransform(progress, progressInput, yRange)
@@ -209,17 +304,16 @@ function Work() {
   const stageY = useTransform(smoothProgress, [0, 0.5, 1], [20, 0, -20])
 
   useMotionValueEvent(scrollYProgress, 'change', (latest) => {
-    if (latest < 0.35) {
-      setActiveIndex(0)
-    } else if (latest < 0.68) {
-      setActiveIndex(1)
-    } else {
-      setActiveIndex(2)
-    }
+    setActiveIndex(getActiveCardIndex(latest, projects.length))
   })
 
   return (
-    <section className="work-pinned-section" id="work" ref={sectionRef}>
+    <section
+      className="work-pinned-section"
+      id="work"
+      ref={sectionRef}
+      style={{ '--project-count': projects.length }}
+    >
       {/* Background Parallax Layer: Ambient Orbs */}
       <motion.div
         className="work__bg-glow work__bg-glow--1"
@@ -252,9 +346,9 @@ function Work() {
             </div>
 
             <div className="work__header-counter">
-              <span className="work__counter-active">0{activeIndex + 1}</span>
+              <span className="work__counter-active">{formatProjectCount(activeIndex + 1)}</span>
               <span className="work__counter-divider">/</span>
-              <span className="work__counter-total">0{projects.length}</span>
+              <span className="work__counter-total">{formatProjectCount(projects.length)}</span>
             </div>
           </motion.div>
 
