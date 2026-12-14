@@ -1,5 +1,24 @@
 // AI Service for Mark's Portfolio Chatbot
 // Supports free Google Gemini API, OpenRouter, and built-in trained knowledge engine
+import { projects } from '../data/projects'
+
+const FEATURED_PROJECTS_KNOWLEDGE = projects
+  .map((project, index) => {
+    const repoLink = project.links.find((link) => link.href.includes('github.com'))
+    const demoLink = project.links.find((link) => link.label.toLowerCase().includes('demo'))
+    const linkDetails = []
+
+    if (repoLink) {
+      linkDetails.push(`repo at ${repoLink.href.replace(/^https?:\/\//, '')}`)
+    }
+    if (demoLink) {
+      linkDetails.push(`live demo at ${demoLink.href.replace(/^https?:\/\//, '')}`)
+    }
+
+    const linkSuffix = linkDetails.length > 0 ? ` ${linkDetails.join(', ')}.` : ''
+    return `  ${index + 1}. ${project.name.toLowerCase()} (${project.year}): ${project.description.toLowerCase()} built with ${project.tech.join(', ').toLowerCase()}.${linkSuffix}`
+  })
+  .join('\n')
 
 export const SYSTEM_TRAINING_PROMPT = `
 you are mark's personal portfolio assistant on his website.
@@ -27,9 +46,7 @@ knowledge about mark:
   1. guanzon group of companies (april 2026 — july 2026): tech support & qa specialist in dagupan city, tapuac district. handled technical support, software qa testing, diagnosing technical bugs, and product reliability.
   2. bstech solutions (february 2025): application tester & video editor intern in calasiao, pangasinan. tested multi-campus portal for pangasinan state university (psu), documented test cases, reported bugs, edited videos, and delivered hardware.
 - featured projects:
-  1. pincraft (2025): java swing desktop application for designing custom button pins, managing user accounts, organizing printable layouts, and exporting to pdf. repo at github.com/snybun/pincraft-sys.
-  2. interactive web applications (2024): high-performance frontend projects built with react, typescript, framer motion, and modern css.
-  3. ui/ux & systems design (2024): comprehensive design systems and interactive prototypes crafted in figma.
+${FEATURED_PROJECTS_KNOWLEDGE}
 - availability: currently available for select freelance contracts, creative collaborations, internships, and full-time remote/onsite roles.
 - contact: via the contact form on this site, or through github (github.com/snybun) and linkedin. replies typically within 24 hours.
 `.trim()
@@ -102,20 +119,38 @@ export const getTrainedResponse = (userInput) => {
     return "mark's stack spans react, laravel, javascript, typescript, php, node.js, tailwind css, three.js, mysql, and figma for ui/ux design."
   }
 
-  // Projects / Pincraft / Work
+  // Projects / Repositories / Work
   if (
-    query.includes('project') ||
-    query.includes('work') ||
+    query.includes('fixmycampus') ||
+    query.includes('tipido') ||
+    query.includes('synth-gesture') ||
+    query.includes('synth gesture') ||
+    query.includes('habi') ||
     query.includes('pincraft') ||
+    query.includes('subby') ||
+    query.includes('project') ||
+    (query.includes('work') && !query.includes('experience')) ||
     query.includes('portfolio') ||
     query.includes('demo') ||
     query.includes('apps') ||
     query.includes('built')
   ) {
+    if (query.includes('fixmycampus')) {
+      return "fixmycampus is a web-based campus facility defect and maintenance reporting system built with react, php, mysql, and docker (github.com/snybun/fixmycampus)."
+    }
+    if (query.includes('tipido')) {
+      return "tipido is a flutter mobile app for price comparison, shopping lists, expense tracking, and budget management backed by firebase (github.com/snybun/tipido)."
+    }
+    if (query.includes('synth-gesture') || query.includes('synth gesture') || query.includes('habi')) {
+      return "synth gesture (habi) is a fullscreen two-hand gesture chord synthesizer using web audio api, mediapipe hand landmarker, and optional python opencv tracking (github.com/snybun/synth-gesture, live at synth-gesture.vercel.app)."
+    }
     if (query.includes('pincraft')) {
       return "pincraft is a java swing desktop app mark created for designing custom button pins, managing user accounts, organizing printable layouts, and exporting to pdf (github.com/snybun/pincraft-sys)."
     }
-    return "mark's key projects include pincraft (a java desktop design system), interactive 3d web applications built with react and three.js, and full design systems in figma. check out the work section above for details."
+    if (query.includes('subby')) {
+      return "subby is an offline-first mobile subscription tracker built with react native, expo, typescript, and expo router for tracking recurring subscriptions and renewals (github.com/snybun/subby)."
+    }
+    return "mark's featured projects are fixmycampus, tipido, synth gesture (habi), pincraft, and subby. scroll through the projects section above to explore all five."
   }
 
   // Experience & Career / Guanzon / BSTech
@@ -181,7 +216,7 @@ export const getTrainedResponse = (userInput) => {
   }
 
   // Default fallback
-  return "i can answer questions about mark's tech stack, featured projects like pincraft, work experience, education at phinma, or availability. feel free to ask."
+  return "i can answer questions about mark's tech stack, featured projects (fixmycampus, tipido, synth gesture, pincraft, subby), work experience, education at phinma, or availability. feel free to ask."
 }
 
 // Main API Dispatcher

@@ -5,7 +5,7 @@
 
 /* Pinned container height controls scroll duration */
 .work-pinned-section {
-  height: 300vh;
+  height: calc(var(--project-count, 5) * 100vh);
   position: relative;
   overflow: visible;
 }
@@ -170,10 +170,12 @@
   will-change: transform, opacity;
   transform-style: preserve-3d;
   overflow: hidden;
+  pointer-events: none;
   transition: border-color 0.3s var(--ease-out), box-shadow 0.3s var(--ease-out);
 }
 
 .work__card--active {
+  pointer-events: auto;
   border-color: var(--color-border-light, #333333);
   box-shadow: 0 25px 60px rgba(0, 0, 0, 0.55), 0 0 30px rgba(255, 255, 255, 0.03);
 }
@@ -219,15 +221,6 @@
   padding: 4px 12px;
   border-radius: var(--radius-full);
   letter-spacing: 0.1em;
-}
-
-.work__card-tag {
-  font-size: var(--fs-xs);
-  font-weight: var(--fw-regular);
-  color: var(--color-text-secondary);
-  padding: 4px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
 }
 
 .work__card-year {
@@ -343,7 +336,7 @@
 /* Responsive adjustments */
 @media (max-width: 768px) {
   .work-pinned-section {
-    height: 320vh;
+    height: calc(var(--project-count, 5) * 100vh + 20vh);
   }
 
   .work__cards-stage {
