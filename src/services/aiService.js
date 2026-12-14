@@ -1,5 +1,24 @@
 // AI Service for Mark's Portfolio Chatbot
 // Supports free Google Gemini API, OpenRouter, and built-in trained knowledge engine
+import { projects } from '../data/projects'
+
+const FEATURED_PROJECTS_KNOWLEDGE = projects
+  .map((project, index) => {
+    const repoLink = project.links.find((link) => link.href.includes('github.com'))
+    const demoLink = project.links.find((link) => link.label.toLowerCase().includes('demo'))
+    const linkDetails = []
+
+    if (repoLink) {
+      linkDetails.push(`repo at ${repoLink.href.replace(/^https?:\/\//, '')}`)
+    }
+    if (demoLink) {
+      linkDetails.push(`live demo at ${demoLink.href.replace(/^https?:\/\//, '')}`)
+    }
+
+    const linkSuffix = linkDetails.length > 0 ? ` ${linkDetails.join(', ')}.` : ''
+    return `  ${index + 1}. ${project.name.toLowerCase()} (${project.year}): ${project.description.toLowerCase()} built with ${project.tech.join(', ').toLowerCase()}.${linkSuffix}`
+  })
+  .join('\n')
 
 export const SYSTEM_TRAINING_PROMPT = `
 you are mark's personal portfolio assistant on his website.
@@ -27,9 +46,7 @@ knowledge about mark:
   1. guanzon group of companies (april 2026 — july 2026): tech support & qa specialist in dagupan city, tapuac district. handled technical support, software qa testing, diagnosing technical bugs, and product reliability.
   2. bstech solutions (february 2025): application tester & video editor intern in calasiao, pangasinan. tested multi-campus portal for pangasinan state university (psu), documented test cases, reported bugs, edited videos, and delivered hardware.
 - featured projects:
-  1. pincraft (2025): java swing desktop application for designing custom button pins, managing user accounts, organizing printable layouts, and exporting to pdf. repo at github.com/snybun/pincraft-sys.
-  2. interactive web applications (2024): high-performance frontend projects built with react, typescript, framer motion, and modern css.
-  3. ui/ux & systems design (2024): comprehensive design systems and interactive prototypes crafted in figma.
+${FEATURED_PROJECTS_KNOWLEDGE}
 - availability: currently available for select freelance contracts, creative collaborations, internships, and full-time remote/onsite roles.
 - contact: via the contact form on this site, or through github (github.com/snybun) and linkedin. replies typically within 24 hours.
 `.trim()
