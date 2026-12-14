@@ -271,7 +271,12 @@ function getOrderedGeminiModels() {
 
 function createRequestSignal(timeoutMs, externalSignal) {
   const controller = new AbortController()
-  const timerId = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs)
+  let timerId = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs)
+
+  const resetTimeout = () => {
+    clearTimeout(timerId)
+    timerId = setTimeout(() => controller.abort(new Error('Request timed out')), timeoutMs)
+  }
 
   const onExternalAbort = () => controller.abort(externalSignal.reason)
   if (externalSignal) {
@@ -284,6 +289,7 @@ function createRequestSignal(timeoutMs, externalSignal) {
 
   return {
     signal: controller.signal,
+    resetTimeout,
     cleanup: () => {
       clearTimeout(timerId)
       if (externalSignal) {
@@ -291,6 +297,67 @@ function createRequestSignal(timeoutMs, externalSignal) {
       }
     },
   }
+}
+
+function extractGeminiText(data) {
+  const parts = data?.candidates?.[0]?.content?.parts
+  if (!Array.isArray(parts)) return ''
+  return parts
+    .filter((part) => !part.thought && typeof part.text === 'string')
+    .map((part) => part.text)
+    .join('')
+}
+
+async function readSSEStream(response, extractDelta, onChunk, resetTimeout) {
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let fullText = ''
+
+  const processLine = (rawLine) => {
+    const line = rawLine.trim()
+    if (!line.startsWith('data:')) return
+    const payload = line.slice(5).trim()
+    if (!payload || payload === '[DONE]') return
+
+    try {
+      const parsed = JSON.parse(payload)
+      const delta = extractDelta(parsed)
+      if (delta) {
+        fullText += delta
+        onChunk?.(fullText.trimStart().toLowerCase())
+      }
+    } catch {
+      // Ignore keep-alive or partial SSE frames
+    }
+  }
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+
+      resetTimeout?.()
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/)
+      buffer = lines.pop() ?? ''
+
+      for (const line of lines) {
+        processLine(line)
+      }
+    }
+
+    const trailing = buffer + decoder.decode()
+    if (trailing) {
+      for (const line of trailing.split(/\r?\n/)) {
+        processLine(line)
+      }
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  return fullText.trim().toLowerCase()
 }
 
 function getRecentHistory(userText, messagesHistory = []) {
@@ -331,7 +398,7 @@ function buildGeminiContents(userText, messagesHistory = []) {
 
 // Main API Dispatcher
 export async function fetchAIResponse(userText, messagesHistory = [], options = {}) {
-  const { signal: externalSignal } = options
+  const { signal: externalSignal, onChunk } = options
   const geminiApiKey = import.meta.env.VITE_GEMINI_API_KEY
   const openRouterApiKey = import.meta.env.VITE_OPENROUTER_API_KEY
   const recentHistory = getRecentHistory(userText, messagesHistory)
@@ -341,6 +408,7 @@ export async function fetchAIResponse(userText, messagesHistory = [], options = 
   if (cacheable) {
     const cached = getCachedResponse(cacheKey)
     if (cached) {
+      onChunk?.(cached)
       return cached
     }
   }
@@ -349,13 +417,14 @@ export async function fetchAIResponse(userText, messagesHistory = [], options = 
   if (geminiApiKey) {
     const contents = buildGeminiContents(userText, messagesHistory)
     const models = getOrderedGeminiModels()
+    const shouldStream = typeof onChunk === 'function'
 
     for (const model of models) {
       if (externalSignal?.aborted) {
         throw new DOMException('Aborted', 'AbortError')
       }
 
-      const { signal, cleanup } = createRequestSignal(REQUEST_TIMEOUT_MS, externalSignal)
+      const { signal, resetTimeout, cleanup } = createRequestSignal(REQUEST_TIMEOUT_MS, externalSignal)
       try {
         const generationConfig = {
           temperature: 0.4,
@@ -363,27 +432,35 @@ export async function fetchAIResponse(userText, messagesHistory = [], options = 
           ...(model.thinkingConfig ? { thinkingConfig: model.thinkingConfig } : {}),
         }
 
-        const response = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model.id}:generateContent?key=${geminiApiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            signal,
-            body: JSON.stringify({
-              systemInstruction: {
-                parts: [{ text: SYSTEM_TRAINING_PROMPT }],
-              },
-              contents,
-              generationConfig,
-            }),
-          }
-        )
+        const endpoint = shouldStream
+          ? `https://generativelanguage.googleapis.com/v1beta/models/${model.id}:streamGenerateContent?alt=sse&key=${geminiApiKey}`
+          : `https://generativelanguage.googleapis.com/v1beta/models/${model.id}:generateContent?key=${geminiApiKey}`
+
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal,
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: SYSTEM_TRAINING_PROMPT }],
+            },
+            contents,
+            generationConfig,
+          }),
+        })
 
         if (response.ok) {
-          const data = await response.json()
-          const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('')
-          if (text && text.trim()) {
-            const normalized = text.trim().toLowerCase()
+          let normalized = ''
+
+          if (shouldStream && response.body) {
+            normalized = await readSSEStream(response, extractGeminiText, onChunk, resetTimeout)
+          } else {
+            const data = await response.json()
+            normalized = extractGeminiText(data).trim().toLowerCase()
+            if (normalized) onChunk?.(normalized)
+          }
+
+          if (normalized) {
             preferredGeminiModelId = model.id
             if (cacheable) setCachedResponse(cacheKey, normalized)
             return normalized
@@ -406,7 +483,8 @@ export async function fetchAIResponse(userText, messagesHistory = [], options = 
       throw new DOMException('Aborted', 'AbortError')
     }
 
-    const { signal, cleanup } = createRequestSignal(REQUEST_TIMEOUT_MS, externalSignal)
+    const { signal, resetTimeout, cleanup } = createRequestSignal(REQUEST_TIMEOUT_MS, externalSignal)
+    const shouldStream = typeof onChunk === 'function'
     try {
       const formattedMessages = [
         { role: 'system', content: SYSTEM_TRAINING_PROMPT },
@@ -429,14 +507,28 @@ export async function fetchAIResponse(userText, messagesHistory = [], options = 
           messages: formattedMessages,
           temperature: 0.4,
           max_tokens: 160,
+          stream: shouldStream,
         }),
       })
 
       if (response.ok) {
-        const data = await response.json()
-        const text = data?.choices?.[0]?.message?.content
-        if (text && text.trim()) {
-          const normalized = text.trim().toLowerCase()
+        let normalized = ''
+
+        if (shouldStream && response.body) {
+          normalized = await readSSEStream(
+            response,
+            (data) => data?.choices?.[0]?.delta?.content || '',
+            onChunk,
+            resetTimeout
+          )
+        } else {
+          const data = await response.json()
+          const text = data?.choices?.[0]?.message?.content
+          normalized = text ? text.trim().toLowerCase() : ''
+          if (normalized) onChunk?.(normalized)
+        }
+
+        if (normalized) {
           if (cacheable) setCachedResponse(cacheKey, normalized)
           return normalized
         }
@@ -452,6 +544,7 @@ export async function fetchAIResponse(userText, messagesHistory = [], options = 
   }
 
   // 3. Robust Trained Knowledge Engine (100% Free, zero latency, offline capable)
-  const trainedAnswer = getTrainedResponse(userText)
-  return trainedAnswer.toLowerCase()
+  const trainedAnswer = getTrainedResponse(userText).toLowerCase()
+  onChunk?.(trainedAnswer)
+  return trainedAnswer
 }
