@@ -1,0 +1,43 @@
+/* ============================================
+   HERO OBSIDIAN NERVE BRAIN BACKDROP
+   3D Rotating Neural Graph around Hero Typography
+   ============================================ */
+
+.hero-brain {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transform: scale(0.96);
+  transition: opacity 1.4s cubic-bezier(0.16, 1, 0.3, 1),
+              transform 1.6s cubic-bezier(0.16, 1, 0.3, 1);
+  -webkit-mask-image: radial-gradient(ellipse 78% 76% at 50% 48%, #000 58%, transparent 100%);
+  mask-image: radial-gradient(ellipse 78% 76% at 50% 48%, #000 58%, transparent 100%);
+}
+
+.hero-brain--visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.hero-brain__canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@media (max-width: 768px) {
+  .hero-brain {
+    -webkit-mask-image: radial-gradient(ellipse 92% 72% at 50% 48%, #000 52%, transparent 100%);
+    mask-image: radial-gradient(ellipse 92% 72% at 50% 48%, #000 52%, transparent 100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-brain {
+    transition: none;
+    transform: none;
+  }
+}
