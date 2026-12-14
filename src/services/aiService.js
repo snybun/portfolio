@@ -220,6 +220,38 @@ export const getTrainedResponse = (userInput) => {
 }
 
 const REQUEST_TIMEOUT_MS = 6500
+const MAX_CACHE_ENTRIES = 50
+const CONTEXTUAL_FOLLOWUP_PATTERN = /\b(it|that|this|them|those|more|else|why|continue|explain)\b/i
+
+const responseCache = new Map()
+
+function normalizeCacheKey(text) {
+  return text.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+function canUseCache(userText, recentHistory) {
+  if (recentHistory.length === 0) return true
+  return !CONTEXTUAL_FOLLOWUP_PATTERN.test(userText)
+}
+
+function getCachedResponse(key) {
+  if (!responseCache.has(key)) return null
+  const value = responseCache.get(key)
+  responseCache.delete(key)
+  responseCache.set(key, value)
+  return value
+}
+
+function setCachedResponse(key, value) {
+  if (!key || !value) return
+  if (responseCache.has(key)) {
+    responseCache.delete(key)
+  } else if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value
+    responseCache.delete(oldestKey)
+  }
+  responseCache.set(key, value)
+}
 
 const GEMINI_MODELS = [
   { id: 'gemini-2.5-flash-lite', thinkingConfig: { thinkingBudget: 0 } },
@@ -302,6 +334,16 @@ export async function fetchAIResponse(userText, messagesHistory = [], options = 
   const { signal: externalSignal } = options
   const geminiApiKey = import.meta.env.VITE_GEMINI_API_KEY
   const openRouterApiKey = import.meta.env.VITE_OPENROUTER_API_KEY
+  const recentHistory = getRecentHistory(userText, messagesHistory)
+  const cacheKey = normalizeCacheKey(userText)
+  const cacheable = canUseCache(userText, recentHistory)
+
+  if (cacheable) {
+    const cached = getCachedResponse(cacheKey)
+    if (cached) {
+      return cached
+    }
+  }
 
   // 1. If Google Gemini API key is configured
   if (geminiApiKey) {
@@ -341,8 +383,10 @@ export async function fetchAIResponse(userText, messagesHistory = [], options = 
           const data = await response.json()
           const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('')
           if (text && text.trim()) {
+            const normalized = text.trim().toLowerCase()
             preferredGeminiModelId = model.id
-            return text.trim().toLowerCase()
+            if (cacheable) setCachedResponse(cacheKey, normalized)
+            return normalized
           }
         }
       } catch (err) {
@@ -366,7 +410,7 @@ export async function fetchAIResponse(userText, messagesHistory = [], options = 
     try {
       const formattedMessages = [
         { role: 'system', content: SYSTEM_TRAINING_PROMPT },
-        ...getRecentHistory(userText, messagesHistory).map((m) => ({
+        ...recentHistory.map((m) => ({
           role: m.sender === 'user' ? 'user' : 'assistant',
           content: m.text,
         })),
@@ -392,7 +436,9 @@ export async function fetchAIResponse(userText, messagesHistory = [], options = 
         const data = await response.json()
         const text = data?.choices?.[0]?.message?.content
         if (text && text.trim()) {
-          return text.trim().toLowerCase()
+          const normalized = text.trim().toLowerCase()
+          if (cacheable) setCachedResponse(cacheKey, normalized)
+          return normalized
         }
       }
     } catch (err) {
