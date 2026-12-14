@@ -119,20 +119,38 @@ export const getTrainedResponse = (userInput) => {
     return "mark's stack spans react, laravel, javascript, typescript, php, node.js, tailwind css, three.js, mysql, and figma for ui/ux design."
   }
 
-  // Projects / Pincraft / Work
+  // Projects / Repositories / Work
   if (
-    query.includes('project') ||
-    query.includes('work') ||
+    query.includes('fixmycampus') ||
+    query.includes('tipido') ||
+    query.includes('synth-gesture') ||
+    query.includes('synth gesture') ||
+    query.includes('habi') ||
     query.includes('pincraft') ||
+    query.includes('subby') ||
+    query.includes('project') ||
+    (query.includes('work') && !query.includes('experience')) ||
     query.includes('portfolio') ||
     query.includes('demo') ||
     query.includes('apps') ||
     query.includes('built')
   ) {
+    if (query.includes('fixmycampus')) {
+      return "fixmycampus is a web-based campus facility defect and maintenance reporting system built with react, php, mysql, and docker (github.com/snybun/fixmycampus)."
+    }
+    if (query.includes('tipido')) {
+      return "tipido is a flutter mobile app for price comparison, shopping lists, expense tracking, and budget management backed by firebase (github.com/snybun/tipido)."
+    }
+    if (query.includes('synth-gesture') || query.includes('synth gesture') || query.includes('habi')) {
+      return "synth gesture (habi) is a fullscreen two-hand gesture chord synthesizer using web audio api, mediapipe hand landmarker, and optional python opencv tracking (github.com/snybun/synth-gesture, live at synth-gesture.vercel.app)."
+    }
     if (query.includes('pincraft')) {
       return "pincraft is a java swing desktop app mark created for designing custom button pins, managing user accounts, organizing printable layouts, and exporting to pdf (github.com/snybun/pincraft-sys)."
     }
-    return "mark's key projects include pincraft (a java desktop design system), interactive 3d web applications built with react and three.js, and full design systems in figma. check out the work section above for details."
+    if (query.includes('subby')) {
+      return "subby is an offline-first mobile subscription tracker built with react native, expo, typescript, and expo router for tracking recurring subscriptions and renewals (github.com/snybun/subby)."
+    }
+    return "mark's featured projects are fixmycampus, tipido, synth gesture (habi), pincraft, and subby. scroll through the projects section above to explore all five."
   }
 
   // Experience & Career / Guanzon / BSTech
@@ -198,7 +216,7 @@ export const getTrainedResponse = (userInput) => {
   }
 
   // Default fallback
-  return "i can answer questions about mark's tech stack, featured projects like pincraft, work experience, education at phinma, or availability. feel free to ask."
+  return "i can answer questions about mark's tech stack, featured projects (fixmycampus, tipido, synth gesture, pincraft, subby), work experience, education at phinma, or availability. feel free to ask."
 }
 
 // Main API Dispatcher
