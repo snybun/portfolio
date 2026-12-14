@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { motion, useScroll, useTransform, useMotionValueEvent, useSpring, useMotionValue } from 'framer-motion'
+import { projects } from '../data/projects'
 import './Work.css'
 
 const FINAL_HOLD_RATIO = 0.15
@@ -114,45 +115,6 @@ function getActiveCardIndex(latest, total) {
 function formatProjectCount(value) {
   return String(value).padStart(2, '0')
 }
-
-const projects = [
-  {
-    number: '01',
-    name: 'Pincraft',
-    year: '2025',
-    tag: 'Java Desktop System',
-    tech: ['Java', 'Java Swing', 'SQLite', 'SMTP Mail API'],
-    description:
-      'PinCraft is a Java Swing desktop application for designing custom button pins, saving projects per user account, arranging them on printable paper layouts, and exporting them as PDF files.',
-    links: [
-      { label: 'GitHub Repo', href: 'https://github.com/snybun/pincraft-sys', external: true },
-    ],
-  },
-  {
-    number: '02',
-    name: 'Interactive Web Applications',
-    year: '2024',
-    tag: 'Frontend Dev',
-    tech: ['React', 'TypeScript', 'Framer Motion', 'CSS3'],
-    description:
-      'High-performance web applications featuring fluid motion design, responsive layouts, and modern component-driven architectures.',
-    links: [
-      { label: 'GitHub Profile', href: 'https://github.com/snybun', external: true },
-    ],
-  },
-  {
-    number: '03',
-    name: 'UI/UX & Systems Design',
-    year: '2024',
-    tag: 'UI/UX Design',
-    tech: ['Figma', 'Prototyping', 'Design System', 'User Research'],
-    description:
-      'Comprehensive design systems and user experience design for web applications—from wireframing to interactive prototypes.',
-    links: [
-      { label: "Let's Talk", href: '#contact', external: false },
-    ],
-  },
-]
 
 function StackedCard({ project, index, total, progress, activeIndex }) {
   const mouseX = useMotionValue(0)
