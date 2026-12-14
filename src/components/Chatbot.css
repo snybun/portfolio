@@ -187,6 +187,7 @@
   line-height: 1.5;
   letter-spacing: -0.01em;
   word-break: break-word;
+  white-space: pre-wrap;
   border-radius: var(--radius-md, 8px);
   text-transform: lowercase;
 }
@@ -292,10 +293,15 @@
   text-transform: lowercase;
 }
 
-.chatbot-preset-chip:hover {
+.chatbot-preset-chip:hover:not(:disabled) {
   background: var(--color-surface, #1e1e1e);
   border-color: var(--color-border-light, #444444);
   color: var(--color-text-accent, #ffffff);
+}
+
+.chatbot-preset-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* --- Input Area --- */

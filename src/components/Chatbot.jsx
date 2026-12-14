@@ -24,24 +24,40 @@ export default function Chatbot() {
   ])
   const [inputValue, setInputValue] = useState('')
   const [isTyping, setIsTyping] = useState(false)
+  const [isStreaming, setIsStreaming] = useState(false)
 
   const messagesEndRef = useRef(null)
+  const abortControllerRef = useRef(null)
+  const isBusy = isTyping || isStreaming
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  const formatTime = () =>
+    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase()
+
+  const scrollToBottom = (instant = false) => {
+    messagesEndRef.current?.scrollIntoView({ behavior: instant ? 'auto' : 'smooth' })
   }
 
   useEffect(() => {
     if (isOpen) {
-      scrollToBottom()
+      scrollToBottom(isStreaming)
     }
-  }, [messages, isTyping, isOpen])
+  }, [messages, isTyping, isStreaming, isOpen])
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort()
+    }
+  }, [])
 
   const handleSendMessage = async (textToSend) => {
     const text = textToSend || inputValue
-    if (!text.trim()) return
+    if (!text.trim() || isBusy) return
 
-    const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase()
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+
+    const timestamp = formatTime()
 
     const userMsg = {
       id: Date.now(),
@@ -55,26 +71,61 @@ export default function Chatbot() {
     if (!textToSend) setInputValue('')
     setIsTyping(true)
 
+    const assistantMsgId = Date.now() + 1
+    let hasReceivedChunk = false
+
+    const upsertAssistantMessage = (content) => {
+      const normalized = content.toLowerCase()
+      setMessages((prev) => {
+        const exists = prev.some((msg) => msg.id === assistantMsgId)
+        if (exists) {
+          return prev.map((msg) =>
+            msg.id === assistantMsgId ? { ...msg, text: normalized } : msg
+          )
+        }
+        return [
+          ...prev,
+          {
+            id: assistantMsgId,
+            sender: 'assistant',
+            text: normalized,
+            time: formatTime(),
+          },
+        ]
+      })
+    }
+
     try {
-      const responseText = await fetchAIResponse(text, nextMessages)
-      const assistantMsg = {
-        id: Date.now() + 1,
-        sender: 'assistant',
-        text: responseText.toLowerCase(),
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase(),
+      const responseText = await fetchAIResponse(text, nextMessages, {
+        signal: controller.signal,
+        onChunk: (partialText) => {
+          if (controller.signal.aborted || !partialText) return
+          if (!hasReceivedChunk) {
+            hasReceivedChunk = true
+            setIsTyping(false)
+            setIsStreaming(true)
+          }
+          upsertAssistantMessage(partialText)
+        },
+      })
+
+      if (!controller.signal.aborted && responseText) {
+        upsertAssistantMessage(responseText)
       }
-      setMessages((prev) => [...prev, assistantMsg])
     } catch (err) {
-      console.error('Failed to get AI response:', err)
-      const errorMsg = {
-        id: Date.now() + 1,
-        sender: 'assistant',
-        text: "sorry, i ran into an issue answering that. feel free to ask again or reach out directly.",
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase(),
+      if (err?.name === 'AbortError' || controller.signal.aborted) {
+        return
       }
-      setMessages((prev) => [...prev, errorMsg])
+      console.error('Failed to get AI response:', err)
+      upsertAssistantMessage(
+        "sorry, i ran into an issue answering that. feel free to ask again or reach out directly."
+      )
     } finally {
-      setIsTyping(false)
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null
+        setIsTyping(false)
+        setIsStreaming(false)
+      }
     }
   }
 
@@ -86,12 +137,16 @@ export default function Chatbot() {
   }
 
   const handleClearChat = () => {
+    abortControllerRef.current?.abort()
+    abortControllerRef.current = null
+    setIsTyping(false)
+    setIsStreaming(false)
     setMessages([
       {
         id: Date.now(),
         sender: 'assistant',
         text: "chat cleared. what else would you like to know?",
-        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }).toLowerCase(),
+        time: formatTime(),
       },
     ])
   }
@@ -175,6 +230,7 @@ export default function Chatbot() {
                 <button
                   key={idx}
                   className="chatbot-preset-chip"
+                  disabled={isBusy}
                   onClick={() => handleSendMessage(prompt.query)}
                 >
                   {prompt.label}
@@ -202,7 +258,7 @@ export default function Chatbot() {
                 <button
                   type="submit"
                   className="chatbot-send-btn"
-                  disabled={!inputValue.trim()}
+                  disabled={!inputValue.trim() || isBusy}
                   aria-label="send message"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
