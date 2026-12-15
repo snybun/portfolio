@@ -1,5 +1,6 @@
 import { motion, useInView } from 'framer-motion'
 import { useRef } from 'react'
+import HeroObsidianBrain from './HeroObsidianBrain'
 import './Hero.css'
 
 function Hero({ preloaderDone }) {
@@ -66,6 +67,8 @@ function Hero({ preloaderDone }) {
 
   return (
     <section className="hero" id="hero" ref={heroRef}>
+      <HeroObsidianBrain visible={preloaderDone} />
+
       <motion.div
         className="hero__reveal-panel"
         initial={{ scaleY: 1 }}
