@@ -23,7 +23,7 @@ export const projects = [
   },
   {
     number: '03',
-    name: 'Synth Gesture',
+    name: 'Habi',
     year: '2026',
     tech: ['JavaScript', 'Web Audio API', 'MediaPipe', 'Python'],
     description:
